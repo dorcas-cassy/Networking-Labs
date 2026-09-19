@@ -15,7 +15,7 @@ TechNova GmbH requires a public-facing web server to host company resources acce
 - Create a DMZ network segment to host a public-facing web server
 - Configure Extended Named ACLs to control inter-segment traffic
 - Block DMZ-initiated traffic from reaching internal VLANs
-- Allow only HTTP/HTTPS traffic from outside into the DMZ
+- Configure an outside ACL for HTTP/HTTPS traffic to the DMZ
 - Permit internal users to access the DMZ web server
 - Block all outside traffic from reaching internal VLANs
 
@@ -30,7 +30,7 @@ TechNova GmbH requires a public-facing web server to host company resources acce
 
 ## Network Topology
 
-> *Insert full topology screenshot here*
+[Topology screenshot](Network%20Topology.png) · [Open the Packet Tracer project](ACL-DMZ.pkt)
 
 ### Devices
 
@@ -185,6 +185,8 @@ ip route 192.168.30.0 255.255.255.0 172.16.0.2
 
 ### ACL Configuration
 
+The following is the lab's documented ACL, also visible in the [CLI screenshot](acl-config.png). It is a **stateless** IOS ACL. `established` checks TCP ACK/RST flags; it does not verify that an internal host initiated a connection. Because that permit appears before the three DMZ deny entries, an ACK/RST packet from the DMZ toward an internal VLAN can match it. The `permit ip any any` at the end is also broad. The recorded ping checks do not prove complete DMZ isolation. This configuration is retained here to describe the saved lab, not as a production firewall policy.
+
 ```
 ip access-list extended DMZ_IN
  permit icmp 192.168.100.0 0.0.0.255 any echo-reply
@@ -217,47 +219,48 @@ copy running-config startup-config
 
 ## Verification
 
-### show access-lists
+Open [ACL-DMZ.pkt](ACL-DMZ.pkt) in Packet Tracer. Check `show access-lists`, `show ip interface GigabitEthernet0/1`, and `show ip interface GigabitEthernet0/2` on Router-GW to confirm the ACLs and their direction. Then repeat the traffic checks below. A security review should also test TCP packets with ACK set from the DMZ to internal addresses; ordinary ping does not exercise the `established` rule.
 
+The outside ACL contains TCP/443, but the repository has no HTTPS test screenshot. Treat HTTPS as configured intent until it is tested.
+
+To meet the stated policy fully, inspect the saved `.pkt` configuration and move DMZ-to-internal denies before broad permits. A simple stateless deny also blocks replies to internal-initiated sessions, so use a stateful firewall or a narrower, explicitly documented traffic policy if those sessions must work. Retest allowed connections and blocked DMZ-originated TCP, UDP, and ICMP traffic after changing the simulation.
 
 ---
 
 ## Test Results
 
-| Test | Source | Destination | Protocol | Expected | Result |
+| Test | Source | Destination | Expected | Observed in screenshot | Evidence |
 |---|---|---|---|---|---|
-| Internal to DMZ | PC-IT | DMZ-Server | ICMP | Success | ✅ |
-| DMZ to Internal | DMZ-Server | PC-IT | ICMP | Blocked | ✅ |
-| Outside to DMZ (ping) | Outside-PC | DMZ-Server | ICMP | Blocked | ✅ |
-| Outside to Internal | Outside-PC | PC-IT | ICMP | Blocked | ✅ |
-| Outside to DMZ (HTTP) | Outside-PC | DMZ-Server | TCP 80 | Success | ✅ |
+| DMZ to IT, ICMP | DMZ-Server | 192.168.10.10 | Blocked | 0/4 replies | [DMZ ping](dmz-blocked.png) |
+| Outside to DMZ, ICMP | Outside-PC | 192.168.100.10 | Blocked | 0/4 replies | [Outside pings](outside-blocked.png) |
+| Outside to IT, ICMP | Outside-PC | 192.168.10.10 | Blocked | 0/4 replies | [Outside pings](outside-blocked.png) |
+| Outside to DMZ, HTTP | Outside-PC | 192.168.100.10:80 | Allowed | Web page loaded | [HTTP access](http-access.png) |
+| Internal to DMZ, ICMP | PC-IT | DMZ-Server | Allowed | Reported in the original notes; no matching traffic screenshot identified | Retest in Packet Tracer |
+| Outside to DMZ, HTTPS | Outside-PC | 192.168.100.10:443 | Allowed by ACL | Not tested in the available screenshots | Retest in Packet Tracer |
+| DMZ to IT, TCP with ACK | DMZ-Server | PC-IT | Should be blocked by the stated policy | Not tested; may match the `established` permit | Retest and revise policy |
 
-### Test Screenshots
-
-> *Insert ping screenshots here*
-
-> *Insert web browser screenshot (http://192.168.100.10) here*
+Additional evidence: [core switch configuration](core-sw-config1.png), [ACL screenshot](access%20list.png), and [host IP settings](pc-it-ip.png).
 
 ---
 
 ## Key Concepts Demonstrated
 
-- **DMZ architecture** isolates public-facing servers from internal network segments
+- **DMZ architecture** separates public-facing servers from internal network segments; the current ACL has the limitation described above
 - **Extended Named ACLs** filter traffic by source, destination, and protocol
-- **ACL placement** matters — DMZ_IN applied inbound on Gi0/1 blocks DMZ-originated traffic before it enters the router
-- **OUTSIDE_IN** applied inbound on Gi0/2 ensures only HTTP/HTTPS reaches the DMZ
-- **Stateful-like behaviour** achieved by permitting established TCP and ICMP echo-reply before deny rules
+- **ACL placement** matters — DMZ_IN is applied inbound on Gi0/1, so its rule order determines which DMZ-originated packets enter the router
+- **OUTSIDE_IN** applied inbound on Gi0/2 permits HTTP/HTTPS toward the DMZ address and denies other unmatched outside traffic
+- **Return-traffic approximation** with TCP flags and ICMP echo-reply; this is not stateful inspection
 - **Implicit deny** at the end of every ACL blocks all unmatched traffic
 
 ---
 
 ## Lessons Learned
 
-- ACL rule order is critical — permits for return traffic must come before deny statements
-- The `permit icmp any any echo-reply` and `permit tcp any any established` rules allow return traffic without opening inbound access from the DMZ
+- ACL rule order is critical; a broad permit before a deny can defeat the intended restriction
+- The `echo-reply` and `established` permits can allow expected replies, but they do not prove that a connection was initiated from inside
 - Using named ACLs (instead of numbered) makes configuration easier to read and maintain
 - Always verify routing works before applying ACLs — troubleshooting is much easier without ACLs in the way
 
 ---
 
-*TechNova GmbH Lab Series | Packet Tracer Portfolio | Lab 2 of 2*
+*TechNova GmbH Packet Tracer lab series | Lab 2*
